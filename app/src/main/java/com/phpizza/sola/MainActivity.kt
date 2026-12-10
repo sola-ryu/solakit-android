@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import com.phpizza.sola.ui.login.LoginScreen
+import com.phpizza.sola.ui.login.LoginScreenPreviewContent
 import com.phpizza.sola.ui.theme.SolaTheme
 
 class MainActivity : ComponentActivity() {
@@ -30,10 +31,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Preview(showBackground = true)
+@Preview(showBackground = true, name = "Login Screen")
 @Composable
 fun MainActivityPreview() {
     SolaTheme {
-        LoginScreen()
+        LoginScreenPreviewContent()
     }
 }

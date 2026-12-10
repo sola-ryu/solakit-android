@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.phpizza.sola.ui.chat.ChatScreen
@@ -23,6 +24,25 @@ fun LoginScreen(viewModel: LoginViewModel = viewModel()) {
         return
     }
 
+    LoginContent(
+        state = state,
+        onServerUrlChanged = viewModel::onServerUrlChanged,
+        onPasswordChanged = viewModel::onPasswordChanged,
+        onTogglePasswordVisibility = viewModel::togglePasswordVisibility,
+        onRememberConnectionChanged = viewModel::onRememberConnectionChanged,
+        onConnect = viewModel::connect
+    )
+}
+
+@Composable
+fun LoginContent(
+    state: LoginUiState,
+    onServerUrlChanged: (String) -> Unit,
+    onPasswordChanged: (String) -> Unit,
+    onTogglePasswordVisibility: () -> Unit,
+    onRememberConnectionChanged: (Boolean) -> Unit,
+    onConnect: () -> Unit
+) {
     Box(
         modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding()
             .verticalScroll(rememberScrollState()).padding(24.dp),
@@ -38,7 +58,7 @@ fun LoginScreen(viewModel: LoginViewModel = viewModel()) {
                 style = MaterialTheme.typography.bodyLarge)
             OutlinedTextField(
                 value = state.serverUrl,
-                onValueChange = viewModel::onServerUrlChanged,
+                onValueChange = onServerUrlChanged,
                 label = { Text("Endpoint URL") },
                 placeholder = { Text("http://127.0.0.1:8382") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -48,13 +68,13 @@ fun LoginScreen(viewModel: LoginViewModel = viewModel()) {
             )
             OutlinedTextField(
                 value = state.password,
-                onValueChange = viewModel::onPasswordChanged,
+                onValueChange = onPasswordChanged,
                 label = { Text("Password") },
                 visualTransformation = if (state.isPasswordVisible) VisualTransformation.None
                     else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 trailingIcon = {
-                    TextButton(onClick = viewModel::togglePasswordVisibility) {
+                    TextButton(onClick = onTogglePasswordVisibility) {
                         Text(if (state.isPasswordVisible) "Hide" else "Show")
                     }
                 },
@@ -65,7 +85,7 @@ fun LoginScreen(viewModel: LoginViewModel = viewModel()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(
                     checked = state.rememberConnection,
-                    onCheckedChange = viewModel::onRememberConnectionChanged,
+                    onCheckedChange = onRememberConnectionChanged,
                     enabled = !state.isLoading
                 )
                 Text("Remember connection")
@@ -75,7 +95,7 @@ fun LoginScreen(viewModel: LoginViewModel = viewModel()) {
                     style = MaterialTheme.typography.bodyMedium)
             }
             Button(
-                onClick = viewModel::connect,
+                onClick = onConnect,
                 enabled = !state.isLoading,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -91,4 +111,22 @@ fun LoginScreen(viewModel: LoginViewModel = viewModel()) {
             }
         }
     }
+}
+
+@Composable
+fun LoginScreenPreviewContent() {
+    LoginContent(
+        state = LoginUiState(),
+        onServerUrlChanged = {},
+        onPasswordChanged = {},
+        onTogglePasswordVisibility = {},
+        onRememberConnectionChanged = {},
+        onConnect = {}
+    )
+}
+
+@Preview(showBackground = true, name = "Login Screen")
+@Composable
+fun LoginScreenPreview() {
+    LoginScreenPreviewContent()
 }
