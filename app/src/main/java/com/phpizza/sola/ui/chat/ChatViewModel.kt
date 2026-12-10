@@ -196,6 +196,13 @@ class ChatViewModel(
         }
     }
 
+    fun toggleSessionPinned(sessionId: String) {
+        val target = uiState.value.sessions.find { it.id == sessionId } ?: return
+        viewModelScope.launch {
+            repository.setSessionPinned(sessionId, !target.isPinned)
+        }
+    }
+
     fun startRenameSession(session: ChatSession) {
         renamingSessionState.value = session
     }

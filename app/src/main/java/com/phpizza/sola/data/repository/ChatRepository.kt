@@ -16,6 +16,7 @@ interface ChatRepository {
     fun getMessages(sessionId: String): Flow<List<ChatMessage>>
     suspend fun createSession(title: String = "New Chat"): ChatSession
     suspend fun renameSession(sessionId: String, newTitle: String)
+    suspend fun setSessionPinned(sessionId: String, pinned: Boolean)
     suspend fun deleteSession(sessionId: String)
     suspend fun clearSessionMessages(sessionId: String)
     suspend fun addUserMessage(sessionId: String, content: String): ChatMessage
@@ -87,6 +88,12 @@ class InMemoryChatRepository : ChatRepository {
             } else {
                 session
             }
+        }
+    }
+
+    override suspend fun setSessionPinned(sessionId: String, pinned: Boolean) {
+        sessionsState.value = sessionsState.value.map { session ->
+            if (session.id == sessionId) session.copy(isPinned = pinned) else session
         }
     }
 

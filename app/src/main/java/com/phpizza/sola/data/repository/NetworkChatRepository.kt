@@ -47,7 +47,8 @@ class NetworkChatRepository(
                         title = dto.title?.takeIf { it.isNotBlank() } ?: "Chat Session",
                         createdAt = parseTimestamp(dto.createdAt),
                         lastUpdatedAt = parseTimestamp(dto.lastMessageAt ?: dto.createdAt),
-                        source = dto.mode
+                        source = dto.mode,
+                        isPinned = dto.pinned
                     )
                 }
                 sessionsState.value = mapped
@@ -120,6 +121,21 @@ class NetworkChatRepository(
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             fallbackLocalRepo.renameSession(sessionId, newTitle)
+        }
+    }
+
+    override suspend fun setSessionPinned(sessionId: String, pinned: Boolean) {
+        try {
+            apiServiceSupplier().updateSession(
+                sessionId,
+                UpdateSessionRequestDto(pinned = pinned)
+            )
+            sessionsState.value = sessionsState.value.map {
+                if (it.id == sessionId) it.copy(isPinned = pinned) else it
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            fallbackLocalRepo.setSessionPinned(sessionId, pinned)
         }
     }
 

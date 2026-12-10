@@ -114,6 +114,9 @@ fun ChatScreen(
                 },
                 onDeleteSession = { sessionId ->
                     viewModel.deleteSession(sessionId)
+                },
+                onToggleSessionPin = { sessionId ->
+                    viewModel.toggleSessionPinned(sessionId)
                 }
             )
         },

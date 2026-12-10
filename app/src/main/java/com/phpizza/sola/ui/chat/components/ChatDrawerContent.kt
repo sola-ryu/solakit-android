@@ -28,8 +28,6 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.LocalContext
-import com.phpizza.sola.data.network.ApiClient
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -64,24 +62,20 @@ fun ChatDrawerContent(
     onNewChat: () -> Unit,
     onRenameSession: (ChatSession) -> Unit,
     onDeleteSession: (String) -> Unit,
+    onToggleSessionPin: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showCron by rememberSaveable { mutableStateOf(false) }
-    val context = LocalContext.current
-    val preferences = remember(context) {
-        context.getSharedPreferences("sola_session_pins", android.content.Context.MODE_PRIVATE)
-    }
-    val serverKey = ApiClient.getBaseUrl().trimEnd('/')
-    var pinnedIds by remember(serverKey) {
-        mutableStateOf(preferences.getStringSet(serverKey, emptySet())?.toSet() ?: emptySet())
-    }
-    val visibleSessions = remember(sessions, searchQuery, showCron, pinnedIds) {
+    val visibleSessions = remember(sessions, searchQuery, showCron) {
         sessions.filter {
             (showCron || !it.source.equals("cron", ignoreCase = true)) &&
                 (it.title.contains(searchQuery.trim(), ignoreCase = true) ||
                     it.id.contains(searchQuery.trim(), ignoreCase = true))
-        }.sortedByDescending { it.id in pinnedIds }
+        }.sortedWith(
+            compareByDescending<ChatSession> { it.isPinned }
+                .thenByDescending { it.lastUpdatedAt }
+        )
     }
 
     ModalDrawerSheet(
@@ -193,17 +187,9 @@ fun ChatDrawerContent(
                         isSelected = isSelected,
                         onSelect = { onSessionSelect(session.id) },
                         onRename = { onRenameSession(session) },
-                        onDelete = {
-                            pinnedIds = pinnedIds - session.id
-                            preferences.edit().putStringSet(serverKey, pinnedIds).apply()
-                            onDeleteSession(session.id)
-                        },
-                        isPinned = session.id in pinnedIds,
-                        onTogglePin = {
-                            pinnedIds = if (session.id in pinnedIds) pinnedIds - session.id
-                                else pinnedIds + session.id
-                            preferences.edit().putStringSet(serverKey, pinnedIds).apply()
-                        }
+                        onDelete = { onDeleteSession(session.id) },
+                        isPinned = session.isPinned,
+                        onTogglePin = { onToggleSessionPin(session.id) }
                     )
                 }
             }
@@ -325,13 +311,14 @@ fun ChatDrawerContentPreview() {
         ChatDrawerContent(
             sessions = listOf(
                 ChatSession(id = "1", title = "Jetpack Compose Tutorial"),
-                ChatSession(id = "2", title = "Kotlin Coroutines & Flow")
+                ChatSession(id = "2", title = "Kotlin Coroutines & Flow", isPinned = true)
             ),
             currentSessionId = "1",
             onSessionSelect = {},
             onNewChat = {},
             onRenameSession = {},
-            onDeleteSession = {}
+            onDeleteSession = {},
+            onToggleSessionPin = {}
         )
     }
 }

@@ -7,5 +7,6 @@ data class ChatSession(
     val title: String,
     val createdAt: Long = System.currentTimeMillis(),
     val lastUpdatedAt: Long = System.currentTimeMillis(),
-    val source: String? = null
+    val source: String? = null,
+    val isPinned: Boolean = false
 )
