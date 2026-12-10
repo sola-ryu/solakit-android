@@ -6,8 +6,10 @@ import com.phpizza.sola.data.model.ChatSession
 import com.phpizza.sola.data.model.MessageSender
 import com.phpizza.sola.data.network.ApiClient
 import com.phpizza.sola.data.network.SolakitApiService
+import com.phpizza.sola.data.network.model.ApiSessionDto
+import com.phpizza.sola.data.network.model.ArchiveSessionsRequestDto
 import com.phpizza.sola.data.network.model.CreateSessionRequestDto
-import com.phpizza.sola.data.network.model.RunRequestDto
+import com.phpizza.sola.data.network.model.SubmissionRequestDto
 import com.phpizza.sola.data.network.model.UpdateSessionRequestDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -31,19 +33,21 @@ class NetworkChatRepository(
     override fun getSessions(): Flow<List<ChatSession>> {
         return flow {
             val apiSessions = try {
-                apiServiceSupplier().getSessions()
+                extractItems(apiServiceSupplier().getSessions()).mapNotNull { element ->
+                    runCatching { SESSION_GSON.fromJson(element, ApiSessionDto::class.java) }.getOrNull()
+                }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e else null
             }
 
             if (apiSessions != null) {
-                val mapped = apiSessions.map { (id, title, source, createdAt) ->
+                val mapped = apiSessions.map { dto ->
                     ChatSession(
-                        id = id,
-                        title = title ?: "Chat Session",
-                        createdAt = parseTimestamp(createdAt),
-                        lastUpdatedAt = parseTimestamp(createdAt),
-                        source = source
+                        id = dto.id,
+                        title = dto.title?.takeIf { it.isNotBlank() } ?: "Chat Session",
+                        createdAt = parseTimestamp(dto.createdAt),
+                        lastUpdatedAt = parseTimestamp(dto.lastMessageAt ?: dto.createdAt),
+                        source = dto.mode
                     )
                 }
                 sessionsState.value = mapped
@@ -57,29 +61,29 @@ class NetworkChatRepository(
     override fun getMessages(sessionId: String): Flow<List<ChatMessage>> {
         return flow {
             val api = apiServiceSupplier()
-            val runs = api.getRuns(sessionId).sortedBy { it["created_at"]?.asString.orEmpty() }
-            val history = runs.flatMap { run ->
-                val runId = run.get("id").asString
-                val record = api.getRunRecord(runId)
-                record.getAsJsonArray("messages")?.mapIndexedNotNull { index, element ->
-                    val message = element.asJsonObject
-                    val sender = when (message.get("role")?.asString) {
-                        "user" -> MessageSender.USER
-                        "assistant" -> MessageSender.ASSISTANT
-                        else -> return@mapIndexedNotNull null
-                    }
-                    val content = message.get("content")
-                        ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
-                        ?.asString?.takeIf { it.isNotBlank() }
-                        ?: return@mapIndexedNotNull null
-                    ChatMessage(
-                        id = "$runId:$index",
-                        sessionId = sessionId,
-                        sender = sender,
-                        content = content,
-                        timestamp = parseTimestamp(message.get("ts")?.takeUnless { it.isJsonNull }?.asString)
-                    )
-                }.orEmpty()
+            val messagesResponse = api.getSessionMessages(sessionId)
+            val history = extractItems(messagesResponse).mapNotNull { element ->
+                val envelope = element.asJsonObject
+                // Message envelopes nest the payload: {"sequence", "kind", "record": {...}}
+                val message = envelope.get("record")?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?: envelope
+                val sender = when (message.get("role")?.asString) {
+                    "user" -> MessageSender.USER
+                    "assistant" -> MessageSender.ASSISTANT
+                    else -> return@mapNotNull null
+                }
+                val content = message.get("content")
+                    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                    ?.asString?.takeIf { it.isNotBlank() }
+                    ?: return@mapNotNull null
+                ChatMessage(
+                    id = message.get("id")?.takeIf { it.isJsonPrimitive }?.asString
+                        ?: UUID.randomUUID().toString(),
+                    sessionId = sessionId,
+                    sender = sender,
+                    content = content,
+                    timestamp = parseTimestamp(message.get("created_at")?.takeUnless { it.isJsonNull }?.asString)
+                )
             }
             messagesState.value += (sessionId to history)
             emitAll(messagesState.asStateFlow().map { it[sessionId].orEmpty() })
@@ -89,14 +93,14 @@ class NetworkChatRepository(
     override suspend fun createSession(title: String): ChatSession {
         return try {
             val dto = apiServiceSupplier().createSession(
-                CreateSessionRequestDto(title = title, source = "api")
+                CreateSessionRequestDto(title = title)
             )
             val session = ChatSession(
                 id = dto.id,
-                title = dto.title ?: title,
+                title = dto.title?.takeIf { it.isNotBlank() } ?: title,
                 createdAt = parseTimestamp(dto.createdAt),
                 lastUpdatedAt = parseTimestamp(dto.createdAt),
-                        source = dto.source
+                source = dto.mode
             )
             sessionsState.value = listOf(session) + sessionsState.value.filterNot { it.id == session.id }
             messagesState.value = messagesState.value + (session.id to emptyList())
@@ -121,7 +125,7 @@ class NetworkChatRepository(
 
     override suspend fun deleteSession(sessionId: String) {
         try {
-            apiServiceSupplier().archiveSession(sessionId)
+            apiServiceSupplier().archiveSessions(ArchiveSessionsRequestDto(sessionIds = listOf(sessionId)))
             sessionsState.value = sessionsState.value.filterNot { it.id == sessionId }
             messagesState.value = messagesState.value - sessionId
         } catch (e: Exception) {
@@ -149,9 +153,9 @@ class NetworkChatRepository(
         val assistantMsgId = UUID.randomUUID().toString()
 
         val responseObj: JsonObject? = try {
-            apiServiceSupplier().sendMessage(
-                sessionId = sessionId,
-                request = RunRequestDto(message = prompt)
+            apiServiceSupplier().createRun(
+                request = SubmissionRequestDto(sessionId = sessionId, content = prompt),
+                idempotencyKey = UUID.randomUUID().toString().replace("-", "")
             )
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -187,6 +191,18 @@ class NetworkChatRepository(
         }
     }
 
+    private fun extractItems(container: JsonObject?): List<JsonObject> {
+        if (container == null) return emptyList()
+        val root = when {
+            container.has("items") && container.get("items").isJsonArray -> container.get("items").asJsonArray
+            container.has("messages") && container.get("messages").isJsonArray -> container.get("messages").asJsonArray
+            container.has("records") && container.get("records").isJsonArray -> container.get("records").asJsonArray
+            else -> container.entrySet().firstOrNull { it.value.isJsonArray }?.value?.asJsonArray
+                ?: return emptyList()
+        }
+        return root.mapNotNull { element -> element.takeIf { it.isJsonObject }?.asJsonObject }
+    }
+
     private fun parseTimestamp(dateStr: String?): Long {
         if (dateStr == null) return System.currentTimeMillis()
         return try {
@@ -204,5 +220,9 @@ class NetworkChatRepository(
             jsonObj.has("content") -> jsonObj.get("content").asString
             else -> jsonObj.toString()
         }
+    }
+
+    private companion object {
+        val SESSION_GSON = com.google.gson.Gson()
     }
 }

@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.phpizza.sola.data.auth.ServerPreferences
 import com.phpizza.sola.data.network.ApiClient
+import com.phpizza.sola.data.network.model.LoginRequestDto
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,7 +19,6 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(
         LoginUiState(
             serverUrl = prefs.serverUrl,
-            apiToken = prefs.apiToken,
             rememberConnection = prefs.isLoggedIn
         )
     )
@@ -28,12 +28,12 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(serverUrl = newUrl, errorMessage = null) }
     }
 
-    fun onApiTokenChanged(newToken: String) {
-        _uiState.update { it.copy(apiToken = newToken, errorMessage = null) }
+    fun onPasswordChanged(newPassword: String) {
+        _uiState.update { it.copy(password = newPassword, errorMessage = null) }
     }
 
-    fun toggleTokenVisibility() {
-        _uiState.update { it.copy(isTokenVisible = !it.isTokenVisible) }
+    fun togglePasswordVisibility() {
+        _uiState.update { it.copy(isPasswordVisible = !it.isPasswordVisible) }
     }
 
     fun onRememberConnectionChanged(remember: Boolean) {
@@ -43,7 +43,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
     fun connect() {
         if (_uiState.value.isLoading) return
         val url = _uiState.value.serverUrl.trim()
-        val token = _uiState.value.apiToken.trim()
+        val password = _uiState.value.password
 
         val parsedUrl = okhttp3.HttpUrl.Companion.run { url.toHttpUrlOrNull() }
         if (parsedUrl == null) {
@@ -51,8 +51,8 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        if (token.isBlank()) {
-            _uiState.update { it.copy(errorMessage = "API token cannot be empty") }
+        if (password.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Password cannot be empty") }
             return
         }
         val remember = _uiState.value.rememberConnection
@@ -60,17 +60,27 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             try {
-                // Configure ApiClient with specified URL and Token
-                ApiClient.configure(url, token)
+                // Configure ApiClient with the specified server URL
+                ApiClient.configure(url, "")
 
-                // Test connection by retrieving sessions list or verifying API
-                val apiService = ApiClient.getService(url, token)
-                apiService.getSessions(limit = 1)
+                // Authenticate against the new login endpoint using bearer transport,
+                // then keep the issued token for subsequent requests.
+                val apiService = ApiClient.getService(url)
+                val response = apiService.login(LoginRequestDto(password = password))
+                if (!response.isSuccessful) {
+                    throw java.io.IOException("Login failed with status ${response.code()}")
+                }
+                val authToken = response.body()
+                    ?.get("token")?.takeIf { it.isJsonPrimitive }?.asString
+                ApiClient.configure(url, authToken ?: "")
+
+                // Verify the session is usable before proceeding
+                apiService.getSessionInfo()
 
                 // Save credentials if remember option is enabled
                 if (remember) {
                     prefs.serverUrl = url
-                    prefs.apiToken = token
+                    prefs.apiToken = authToken ?: ""
                     prefs.isLoggedIn = true
                 } else {
                     prefs.clear()
@@ -80,13 +90,13 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Network check failed - surface user-friendly message
+                // Login failed - surface user-friendly message
                 val errorMsg = when {
                     e.message?.contains("ConnectException", ignoreCase = true) == true ->
                         "Could not connect to $url. Check server status and network."
                     e.message?.contains("401") == true || e.message?.contains("403") == true ->
-                        "Authentication failed. Please check your API token."
-                    else -> "Connection test finished: ${e.localizedMessage ?: "Unknown error"}"
+                        "Authentication failed. Please check your password."
+                    else -> "Login failed: ${e.localizedMessage ?: "Unknown error"}"
                 }
 
                 _uiState.update {

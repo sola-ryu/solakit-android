@@ -19,9 +19,11 @@ object ApiClient {
         val original = chain.request()
         val builder = original.newBuilder()
 
-        apiToken?.takeIf { it.isNotBlank() }?.let { token ->
-            val authHeader = if (token.startsWith("Bearer ", ignoreCase = true)) token else "Bearer $token"
-            builder.header("authorization", authHeader)
+        if (original.header("authorization") == null) {
+            apiToken?.takeIf { it.isNotBlank() }?.let { token ->
+                val authHeader = if (token.startsWith("Bearer ", ignoreCase = true)) token else "Bearer $token"
+                builder.header("authorization", authHeader)
+            }
         }
 
         chain.proceed(builder.build())

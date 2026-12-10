@@ -47,15 +47,15 @@ fun LoginScreen(viewModel: LoginViewModel = viewModel()) {
                 modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
-                value = state.apiToken,
-                onValueChange = viewModel::onApiTokenChanged,
-                label = { Text("API token") },
-                visualTransformation = if (state.isTokenVisible) VisualTransformation.None
+                value = state.password,
+                onValueChange = viewModel::onPasswordChanged,
+                label = { Text("Password") },
+                visualTransformation = if (state.isPasswordVisible) VisualTransformation.None
                     else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 trailingIcon = {
-                    TextButton(onClick = viewModel::toggleTokenVisibility) {
-                        Text(if (state.isTokenVisible) "Hide" else "Show")
+                    TextButton(onClick = viewModel::togglePasswordVisibility) {
+                        Text(if (state.isPasswordVisible) "Hide" else "Show")
                     }
                 },
                 singleLine = true,

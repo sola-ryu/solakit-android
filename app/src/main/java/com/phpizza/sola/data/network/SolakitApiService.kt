@@ -1,10 +1,14 @@
 package com.phpizza.sola.data.network
 
 import com.google.gson.JsonObject
+import com.phpizza.sola.data.network.model.ApiRunDto
 import com.phpizza.sola.data.network.model.ApiSessionDto
+import com.phpizza.sola.data.network.model.ArchiveSessionsRequestDto
 import com.phpizza.sola.data.network.model.CreateSessionRequestDto
-import com.phpizza.sola.data.network.model.RunRequestDto
+import com.phpizza.sola.data.network.model.LoginRequestDto
+import com.phpizza.sola.data.network.model.SubmissionRequestDto
 import com.phpizza.sola.data.network.model.UpdateSessionRequestDto
+import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Header
@@ -15,58 +19,66 @@ import retrofit2.http.Query
 
 interface SolakitApiService {
 
-    @GET("api/sessions")
+    @POST("api/v1/auth/login")
+    suspend fun login(
+        @Body request: LoginRequestDto
+    ): Response<JsonObject>
+
+    @GET("api/v1/auth/session")
+    suspend fun getSessionInfo(): JsonObject
+
+    @GET("api/v1/sessions")
     suspend fun getSessions(
-        @Query("status") status: String = "active",
-        @Query("q") query: String? = null,
         @Query("limit") limit: Int = 50,
-        @Header("authorization") authorization: String? = null
-    ): List<ApiSessionDto>
+        @Query("q") query: String? = null,
+        @Query("archived") archived: Boolean = false
+    ): JsonObject
 
-    @POST("api/sessions")
+    @POST("api/v1/sessions")
     suspend fun createSession(
-        @Body request: CreateSessionRequestDto,
-        @Header("authorization") authorization: String? = null
+        @Body request: CreateSessionRequestDto
     ): ApiSessionDto
 
-    @GET("api/sessions/{session_id}")
+    @GET("api/v1/sessions/{session_id}")
     suspend fun getSession(
-        @Path("session_id") sessionId: String,
-        @Header("authorization") authorization: String? = null
+        @Path("session_id") sessionId: String
     ): ApiSessionDto
 
-    @PATCH("api/sessions/{session_id}")
+    @PATCH("api/v1/sessions/{session_id}")
     suspend fun updateSession(
         @Path("session_id") sessionId: String,
-        @Body request: UpdateSessionRequestDto,
-        @Header("authorization") authorization: String? = null
+        @Body request: UpdateSessionRequestDto
     ): ApiSessionDto
 
-    @POST("api/sessions/{session_id}/archive")
-    suspend fun archiveSession(
-        @Path("session_id") sessionId: String,
-        @Header("authorization") authorization: String? = null
+    @POST("api/v1/sessions/archive")
+    suspend fun archiveSessions(
+        @Body request: ArchiveSessionsRequestDto
     ): JsonObject
 
-    @POST("api/sessions/{session_id}/messages")
-    suspend fun sendMessage(
+    @GET("api/v1/sessions/{session_id}/messages")
+    suspend fun getSessionMessages(
         @Path("session_id") sessionId: String,
-        @Body request: RunRequestDto,
-        @Query("wait") wait: Boolean = true,
-        @Query("stream") stream: Boolean = false,
-        @Header("authorization") authorization: String? = null
+        @Query("after") after: Int = 0,
+        @Query("limit") limit: Int = 100
     ): JsonObject
 
-    @GET("api/runs")
-    suspend fun getRuns(
-        @Query("session_id") sessionId: String? = null,
-        @Header("authorization") authorization: String? = null
-    ): List<JsonObject>
+    @POST("api/v1/runs")
+    suspend fun createRun(
+        @Body request: SubmissionRequestDto,
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Query("wait") wait: Double = 30.0
+    ): JsonObject
 
-    @GET("api/runs/{run_id}")
-    suspend fun getRunRecord(
+    @GET("api/v1/runs/{run_id}")
+    suspend fun getRun(
         @Path("run_id") runId: String,
-        @Query("messages") messages: Boolean = true,
-        @Header("authorization") authorization: String? = null
+        @Query("wait") wait: Double = 30.0
+    ): ApiRunDto
+
+    @GET("api/v1/runs/{run_id}/records")
+    suspend fun getRunRecords(
+        @Path("run_id") runId: String,
+        @Query("after") after: Int = 0,
+        @Query("limit") limit: Int = 100
     ): JsonObject
 }
