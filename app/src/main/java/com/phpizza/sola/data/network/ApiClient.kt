@@ -47,6 +47,15 @@ object ApiClient {
             .build()
     }
 
+    // SSE streams stay open indefinitely, so the event-stream client must not
+    // inherit the 20s read timeout of the REST client.
+    @JvmStatic
+    val eventStreamHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
     private var retrofit: Retrofit? = null
     private var apiService: SolakitApiService? = null
 

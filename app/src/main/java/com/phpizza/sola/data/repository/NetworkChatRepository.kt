@@ -6,21 +6,22 @@ import com.phpizza.sola.data.model.ChatSession
 import com.phpizza.sola.data.model.MessageSender
 import com.phpizza.sola.data.network.ApiClient
 import com.phpizza.sola.data.network.SolakitApiService
+import com.phpizza.sola.data.network.SolakitEventsClient
 import com.phpizza.sola.data.network.model.ApiSessionDto
 import com.phpizza.sola.data.network.model.ArchiveSessionsRequestDto
 import com.phpizza.sola.data.network.model.CreateSessionRequestDto
 import com.phpizza.sola.data.network.model.SubmissionRequestDto
 import com.phpizza.sola.data.network.model.UpdateSessionRequestDto
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
-import kotlin.time.Duration.Companion.milliseconds
 
 class NetworkChatRepository(
     private val apiServiceSupplier: () -> SolakitApiService = { ApiClient.getService() },
@@ -168,42 +169,116 @@ class NetworkChatRepository(
     override fun generateAiResponse(sessionId: String, prompt: String): Flow<String> = flow {
         val assistantMsgId = UUID.randomUUID().toString()
 
-        val responseObj: JsonObject? = try {
+        val submitResult = runCatching {
             apiServiceSupplier().createRun(
                 request = SubmissionRequestDto(sessionId = sessionId, content = prompt),
                 idempotencyKey = UUID.randomUUID().toString().replace("-", "")
             )
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            null
         }
 
-        if (responseObj != null) {
-            val outputContent = extractTextFromResponse(responseObj)
-            val words = outputContent.split(" ")
-            val currentText = StringBuilder()
-
-            for (i in words.indices) {
-                if (i > 0) currentText.append(" ")
-                currentText.append(words[i])
-
-                val assistantMsg = ChatMessage(
-                    id = assistantMsgId,
-                    sessionId = sessionId,
-                    sender = MessageSender.ASSISTANT,
-                    content = currentText.toString(),
-                    isStreaming = i < (words.size - 1)
-                )
-                val updatedList = (messagesState.value[sessionId] ?: emptyList()).filterNot { it.id == assistantMsgId }
-                messagesState.value = messagesState.value + (sessionId to (updatedList + assistantMsg))
-
-                emit(currentText.toString())
-                delay(30.milliseconds)
+        when {
+            submitResult.isSuccess -> {
+                // Terminal receipt ("wait" submit) with the assistant text attached.
+                val outputContent = extractTextFromResponse(submitResult.getOrThrow())
+                if (outputContent != null) {
+                    recordStreamedText(sessionId, assistantMsgId, outputContent)
+                    emit(outputContent)
+                } else {
+                    // Admitted but still pending (202) — follow the SSE events.
+                    streamViaSse(sessionId, assistantMsgId).collect { emit(it) }
+                }
             }
-        } else {
-            fallbackLocalRepo.generateAiResponse(sessionId, prompt).collect { text ->
-                emit(text)
+
+            submitResult.isFailure && submitResult.exceptionOrNull() is CancellationException -> {
+                throw submitResult.exceptionOrNull()!!
             }
+
+            // Network-level failure: fall back to the local demo repository.
+            else -> {
+                fallbackLocalRepo.generateAiResponse(sessionId, prompt).collect { emit(it) }
+            }
+        }
+
+        finalizeAssistantMessage(sessionId, assistantMsgId)
+    }
+
+    /** Records the full text of a streamed submission as a streaming assistant message. */
+    private fun recordStreamedText(
+        sessionId: String,
+        assistantMsgId: String,
+        text: String
+    ) {
+        upsertAssistantMessage(sessionId, assistantMsgId, text, isStreaming = true)
+    }
+
+    /**
+     * Subscribes to the session SSE stream and emits assistant text deltas as they
+     * arrive. Deltas are appended; whole-message payloads replace the buffer.
+     */
+    private fun streamViaSse(sessionId: String, assistantMsgId: String): Flow<String> = callbackFlow {
+        // Bridge the OkHttp SSE callbacks into the flow: each assistant-text delta
+        // is sent through the channel; a terminal run state or stream close ends it.
+        val client = SolakitEventsClient(
+            sessionId = sessionId,
+            onEvent = { _, payload ->
+                when (val delta = SolakitEventsClient.extractDeltaText(payload)) {
+                    null -> Unit // snapshot/heartbeat/tool event — not assistant text
+                    else -> {
+                        val current = messagesState.value[sessionId]
+                            ?.firstOrNull { it.id == assistantMsgId }
+                            ?.content ?: ""
+                        val merged = mergeDelta(current, delta)
+                        upsertAssistantMessage(sessionId, assistantMsgId, merged, isStreaming = true)
+                        trySend(merged)
+                    }
+                }
+                val runState = SolakitEventsClient.extractRunState(payload)
+                if (runState != null && runState != "queued" && runState != "running") {
+                    close()
+                }
+            },
+            onFinished = { close() }
+        )
+        client.connect()
+        awaitClose { client.cancel() }
+    }
+
+    /**
+     * Deltas can be either incremental chunks (append) or cumulative snapshots
+     * (replace) depending on the server contract; snapshots always start with the
+     * buffer contents, so treat "starts with current" as a snapshot.
+     */
+    private fun mergeDelta(current: String, delta: String): String = when {
+        current.isEmpty() -> delta
+        delta.startsWith(current) -> delta
+        current.startsWith(delta) -> current
+        else -> current + delta
+    }
+
+    private fun upsertAssistantMessage(
+        sessionId: String,
+        assistantMsgId: String,
+        content: String,
+        isStreaming: Boolean
+    ) {
+        val message = ChatMessage(
+            id = assistantMsgId,
+            sessionId = sessionId,
+            sender = MessageSender.ASSISTANT,
+            content = content,
+            isStreaming = isStreaming
+        )
+        val updatedList = (messagesState.value[sessionId] ?: emptyList()).filterNot { it.id == assistantMsgId }
+        messagesState.value = messagesState.value + (sessionId to (updatedList + message))
+    }
+
+    private fun finalizeAssistantMessage(sessionId: String, assistantMsgId: String) {
+        val current = (messagesState.value[sessionId] ?: emptyList()).firstOrNull { it.id == assistantMsgId }
+        if (current != null && current.isStreaming) {
+            upsertAssistantMessage(sessionId, assistantMsgId, current.content, isStreaming = false)
+        }
+        sessionsState.value = sessionsState.value.map {
+            if (it.id == sessionId) it.copy(lastUpdatedAt = System.currentTimeMillis()) else it
         }
     }
 
@@ -228,13 +303,18 @@ class NetworkChatRepository(
         }
     }
 
-    private fun extractTextFromResponse(jsonObj: JsonObject): String {
+    /**
+     * The submit receipt nests the run under "run" ({run, state}); assistant text
+     * may ride along on terminal receipts. Returns null when the receipt carries
+     * no text — the caller then follows the SSE stream instead.
+     */
+    private fun extractTextFromResponse(receipt: JsonObject?): String? {
+        val runObj = receipt?.get("run")?.takeIf { it.isJsonObject }?.asJsonObject ?: receipt ?: return null
         return when {
-            jsonObj.has("output") -> jsonObj.get("output").asString
-            jsonObj.has("result") -> jsonObj.get("result").asString
-            jsonObj.has("message") -> jsonObj.get("message").asString
-            jsonObj.has("content") -> jsonObj.get("content").asString
-            else -> jsonObj.toString()
+            runObj.has("output") && runObj.get("output").isJsonPrimitive -> runObj.get("output").asString
+            runObj.has("result") && runObj.get("result").isJsonPrimitive -> runObj.get("result").asString
+            runObj.has("content") && runObj.get("content").isJsonPrimitive -> runObj.get("content").asString
+            else -> null
         }
     }
 
