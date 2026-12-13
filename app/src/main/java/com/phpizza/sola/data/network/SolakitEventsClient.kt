@@ -5,8 +5,6 @@ import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import org.json.JSONObject
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * Subscribes to the session Server-Sent Events stream
@@ -23,7 +21,6 @@ class SolakitEventsClient(
     private val onFinished: () -> Unit
 ) {
 
-    private val latch = CountDownLatch(1)
     private var eventSource: EventSource? = null
 
     fun connect() {
@@ -42,23 +39,16 @@ class SolakitEventsClient(
 
                 override fun onClosed(eventSource: EventSource) {
                     onFinished()
-                    latch.countDown()
                 }
 
                 override fun onFailure(eventSource: EventSource, t: Throwable?, response: okhttp3.Response?) {
                     onFinished()
-                    latch.countDown()
                 }
             })
     }
 
-    /** Blocks the calling coroutine's thread until the stream closes; safe from a worker dispatcher. */
-    fun awaitComplete(timeoutSeconds: Long = 300): Boolean =
-        latch.await(timeoutSeconds, TimeUnit.SECONDS)
-
     fun cancel() {
         eventSource?.cancel()
-        latch.countDown()
     }
 
     companion object {

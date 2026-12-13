@@ -1,6 +1,7 @@
 package com.phpizza.sola.ui.login
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -44,7 +45,9 @@ fun LoginContent(
     onConnect: () -> Unit
 ) {
     Box(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding()
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime))
             .verticalScroll(rememberScrollState()).padding(24.dp),
         contentAlignment = Alignment.Center
     ) {

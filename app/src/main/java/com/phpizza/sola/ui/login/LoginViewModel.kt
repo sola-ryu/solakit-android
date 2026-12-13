@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.phpizza.sola.data.auth.ServerPreferences
 import com.phpizza.sola.data.network.ApiClient
 import com.phpizza.sola.data.network.model.LoginRequestDto
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,7 +47,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         val url = _uiState.value.serverUrl.trim()
         val password = _uiState.value.password
 
-        val parsedUrl = okhttp3.HttpUrl.Companion.run { url.toHttpUrlOrNull() }
+        val parsedUrl = url.toHttpUrlOrNull()
         if (parsedUrl == null) {
             _uiState.update { it.copy(errorMessage = "Enter a valid HTTP or HTTPS endpoint URL") }
             return

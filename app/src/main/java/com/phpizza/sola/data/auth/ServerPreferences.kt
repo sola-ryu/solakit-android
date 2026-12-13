@@ -2,6 +2,7 @@ package com.phpizza.sola.data.auth
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 
 class ServerPreferences(context: Context) {
 
@@ -9,18 +10,18 @@ class ServerPreferences(context: Context) {
 
     var serverUrl: String
         get() = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL
-        set(value) = prefs.edit().putString(KEY_SERVER_URL, value.trim()).apply()
+        set(value) = prefs.edit { putString(KEY_SERVER_URL, value.trim()) }
 
     var apiToken: String
         get() = prefs.getString(KEY_API_TOKEN, DEFAULT_API_TOKEN) ?: DEFAULT_API_TOKEN
-        set(value) = prefs.edit().putString(KEY_API_TOKEN, value.trim()).apply()
+        set(value) = prefs.edit { putString(KEY_API_TOKEN, value.trim()) }
 
     var isLoggedIn: Boolean
         get() = prefs.getBoolean(KEY_IS_LOGGED_IN, false)
-        set(value) = prefs.edit().putBoolean(KEY_IS_LOGGED_IN, value).apply()
+        set(value) = prefs.edit { putBoolean(KEY_IS_LOGGED_IN, value) }
 
     fun clear() {
-        prefs.edit().clear().apply()
+        prefs.edit { clear() }
     }
 
     companion object {

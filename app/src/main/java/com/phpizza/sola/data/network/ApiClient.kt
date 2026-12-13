@@ -101,5 +101,4 @@ object ApiClient {
     }
 
     fun getBaseUrl(): String = baseUrl
-    fun getApiToken(): String? = apiToken
 }
