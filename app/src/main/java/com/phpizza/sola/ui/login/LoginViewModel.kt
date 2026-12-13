@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.phpizza.sola.data.auth.ServerPreferences
 import com.phpizza.sola.data.network.ApiClient
 import com.phpizza.sola.data.network.model.LoginRequestDto
+import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,7 +69,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                 val apiService = ApiClient.getService(url)
                 val response = apiService.login(LoginRequestDto(password = password))
                 if (!response.isSuccessful) {
-                    throw java.io.IOException("Login failed with status ${response.code()}")
+                    throw LoginFailedException(response.code(), response.errorBody()?.string())
                 }
                 val authToken = response.body()
                     ?.get("token")?.takeIf { it.isJsonPrimitive }?.asString
@@ -89,13 +90,19 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isLoading = false, isSuccess = true) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
+            } catch (e: LoginFailedException) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = describeServerError(e.code, e.errorBody),
+                        isSuccess = false
+                    )
+                }
             } catch (e: Exception) {
                 // Login failed - surface user-friendly message
                 val errorMsg = when {
                     e.message?.contains("ConnectException", ignoreCase = true) == true ->
                         "Could not connect to $url. Check server status and network."
-                    e.message?.contains("401") == true || e.message?.contains("403") == true ->
-                        "Authentication failed. Please check your password."
                     else -> "Login failed: ${e.localizedMessage ?: "Unknown error"}"
                 }
 
@@ -110,7 +117,29 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun clearError() {
-        _uiState.update { it.copy(errorMessage = null) }
+    /**
+     * Maps the API's structured error envelope ({"error":{"code":...,"message":...}})
+     * to a user-facing message; falls back to the HTTP status when no envelope is present.
+     */
+    private fun describeServerError(code: Int, errorBody: String?): String {
+        val serverMessage = runCatching {
+            JSONObject(errorBody.orEmpty())
+                .optJSONObject("error")
+                ?.optString("message")
+                ?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+
+        return when {
+            serverMessage != null -> "Login failed ($code): $serverMessage"
+            code == 401 || code == 403 -> "Authentication failed. Please check your password."
+            code == 429 -> "Too many login attempts. Please wait a moment and try again."
+            code >= 500 -> "The server encountered an error. Please try again later."
+            else -> "Login failed with status $code"
+        }
     }
+
+    private class LoginFailedException(
+        val code: Int,
+        val errorBody: String?
+    ) : Exception("Login failed with status $code")
 }
